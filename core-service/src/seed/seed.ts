@@ -2,6 +2,7 @@ import 'dotenv/config';
 import 'reflect-metadata';
 import { DataSource, In } from 'typeorm';
 import Redis from 'ioredis';
+import mysql from 'mysql2/promise';
 import { Account } from '../entities/account.entity';
 import { Customer } from '../entities/customer.entity';
 import { SettlementJob } from '../entities/settlement-job.entity';
@@ -16,15 +17,26 @@ const CITIES = ['Pune', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Kolkata'
 const STATES = ['MH', 'KA', 'TS', 'TN', 'WB', 'GJ', 'RJ', 'DL'];
 
 async function seed(): Promise<void> {
-  const ds = new DataSource({
-    type: 'mysql',
+  const dbName = process.env.DB_NAME || 'banking_platform';
+  const connection = {
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT || 3306),
-    username: process.env.DB_USER || 'root',
+    user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'banking_platform',
+  };
+  const admin = await mysql.createConnection(connection);
+  await admin.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
+  await admin.end();
+
+  const ds = new DataSource({
+    type: 'mysql',
+    host: connection.host,
+    port: connection.port,
+    username: connection.user,
+    password: connection.password,
+    database: dbName,
     entities: [Customer, Account, Transfer, TransferAudit, SettlementJob, SettlementTransaction],
-    synchronize: false,
+    synchronize: true,
   });
   await ds.initialize();
   const customers = ds.getRepository(Customer);
