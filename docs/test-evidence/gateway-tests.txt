@@ -2,19 +2,12 @@
 > banking-gateway@1.0.0 test
 > jest --runInBand
 
-node.exe : PASS src/auth/auth.service.spec.ts
-At line:1 char:1
-+ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
-+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (PASS src/auth/auth.service.spec.ts:String) [], RemoteException
-    + FullyQualifiedErrorId : NativeCommandError
- 
+PASS src/auth/auth.service.spec.ts
   AuthService
-    ΓêÜ signs a JWT for valid credentials (6 ms)
-    ΓêÜ rejects invalid credentials (2 ms)
-
+    √ signs a JWT for valid credentials (3 ms)
+    √ rejects invalid credentials (2 ms)
 Test Suites: 1 passed, 1 total
 Tests:       2 passed, 2 total
 Snapshots:   0 total
-Time:        4.46 s, estimated 7 s
+Time:        4.118 s
 Ran all test suites.

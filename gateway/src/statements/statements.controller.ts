@@ -1,5 +1,6 @@
 import { Controller, Get, Inject, Query, Res, UseGuards } from '@nestjs/common';
 import { ClientGrpc } from '@nestjs/microservices';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { lastValueFrom } from 'rxjs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { StatementGrpcService } from '../grpc/grpc.interfaces';
@@ -17,6 +18,8 @@ export class GetStatementDto {
   @IsOptional() @IsIn(['JSON', 'CSV', 'PDF']) format: 'JSON' | 'CSV' | 'PDF' = 'JSON';
 }
 
+@ApiTags('statements')
+@ApiBearerAuth('JWT')
 @Controller('statement')
 @UseGuards(JwtAuthGuard)
 export class StatementsController {

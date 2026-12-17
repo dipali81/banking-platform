@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { ClientGrpc } from '@nestjs/microservices';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { lastValueFrom } from 'rxjs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TransferGrpcService } from '../grpc/grpc.interfaces';
@@ -18,6 +19,8 @@ export class CreateTransferDto {
   remarks?: string;
 }
 
+@ApiTags('transfers')
+@ApiBearerAuth('JWT')
 @Controller('transfer')
 @UseGuards(JwtAuthGuard)
 export class TransfersController {

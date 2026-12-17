@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import PDFDocument from 'pdfkit';
 import { Brackets, Repository } from 'typeorm';
 import { Transfer } from '../entities/transfer.entity';
+import { endOfDay, startOfDay } from '../common/date-range.util';
 import { GetStatementDto } from './dto/statement.dto';
 
 export interface StatementEntry {
@@ -46,8 +47,10 @@ export class StatementsService {
           }
         }),
       );
-    if (dto.fromDate) qb.andWhere('t.createdAt >= :fromDate', { fromDate: new Date(dto.fromDate) });
-    if (dto.toDate) qb.andWhere('t.createdAt <= :toDate', { toDate: new Date(dto.toDate) });
+    const fromDate = startOfDay(dto.fromDate);
+    const toDate = endOfDay(dto.toDate);
+    if (fromDate) qb.andWhere('t.createdAt >= :fromDate', { fromDate });
+    if (toDate) qb.andWhere('t.createdAt <= :toDate', { toDate });
     qb.orderBy('t.createdAt', 'DESC').skip((page - 1) * limit).take(limit);
 
     const [rows, total] = await qb.getManyAndCount();

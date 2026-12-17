@@ -58,7 +58,7 @@ describe('TransfersService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('locks both rows, moves money, and writes an audit entry', async () => {
+  it('reserves funds, creates a PENDING transfer, and writes an initiation audit entry', async () => {
     const accounts = [
       { id: 1, balance: 100 },
       { id: 2, balance: 50 },
@@ -70,14 +70,17 @@ describe('TransfersService', () => {
       idempotencyKey: 'ok-1', fromAccountId: 1, toAccountId: 2, amount: 30, remarks: 'rent',
     });
 
-    expect(result.status).toBe('COMPLETED');
+    expect(result.status).toBe('PENDING');
     expect(accounts[0].balance).toBe(70);
-    expect(accounts[1].balance).toBe(80);
+    expect(accounts[1].balance).toBe(50);
     expect(manager.findOne).toHaveBeenCalledWith(Account, {
       where: { id: 1 },
       lock: { mode: 'pessimistic_write' },
     });
-    expect(manager.save).toHaveBeenCalledTimes(4);
+    expect(manager.save).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'TRANSFER_INITIATED' }),
+    );
+    expect(manager.save).toHaveBeenCalledTimes(3);
   });
 
   it('rejects a transfer to the same account', async () => {

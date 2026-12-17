@@ -1,9 +1,10 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
 import { Customer } from './customer.entity';
 import { Transfer } from './transfer.entity';
 
 @Entity('accounts')
 @Index('idx_accounts_customer', ['customerId'])
+@Check('chk_accounts_balance_non_negative', '`balance` >= 0')
 export class Account {
   @PrimaryGeneratedColumn()
   id: number;

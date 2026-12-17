@@ -2,18 +2,11 @@
 > core-service@1.0.0 test
 > jest --runInBand
 
-node.exe : PASS src/transfers/transfers.service.spec.ts (6.147 s)
-At line:1 char:1
-+ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
-+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (PASS src/transf...ec.ts (6.147 s):String) [], RemoteException
-    + FullyQualifiedErrorId : NativeCommandError
- 
+PASS src/transfers/transfers.service.spec.ts (5.047 s)
 PASS src/search/search.service.spec.ts
 PASS src/settlement/settlement.service.spec.ts
-
 Test Suites: 3 passed, 3 total
 Tests:       10 passed, 10 total
 Snapshots:   0 total
-Time:        7.894 s, estimated 10 s
+Time:        6.224 s, estimated 9 s
 Ran all test suites.

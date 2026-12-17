@@ -41,10 +41,10 @@ export class TransfersService {
         const balance = Number(from.balance);
         if (balance < dto.amount) throw new BadRequestException('Insufficient balance');
 
+        // Reserve the funds at initiation. The destination is credited by the
+        // settlement processor, so the transfer lifecycle is PENDING -> SETTLED.
         from.balance = balance - dto.amount;
-        to.balance = Number(to.balance) + dto.amount;
         await manager.save(from);
-        await manager.save(to);
 
         const transfer = manager.create(Transfer, {
           idempotencyKey: dto.idempotencyKey,
@@ -53,7 +53,7 @@ export class TransfersService {
           amount: dto.amount,
           remarks: dto.remarks ?? null,
           initiatedBy: dto.initiatedBy ?? null,
-          status: 'COMPLETED',
+          status: 'PENDING',
         });
         const saved = await manager.save(transfer);
 
@@ -61,8 +61,8 @@ export class TransfersService {
           manager.create(TransferAudit, {
             transfer: saved,
             transferId: saved.id,
-            action: 'TRANSFER_COMPLETED',
-            detail: `Debited ${dto.amount} from ${dto.fromAccountId}; credited ${dto.toAccountId}`,
+            action: 'TRANSFER_INITIATED',
+            detail: `Reserved ${dto.amount} from ${dto.fromAccountId}; awaiting settlement to ${dto.toAccountId}`,
           }),
         );
         return saved;

@@ -1,139 +1,194 @@
 # Banking Platform
 
-NestJS + gRPC microservices banking platform (MySQL, TypeORM, Redis, JWT).
+NestJS + gRPC microservices banking platform: MySQL, TypeORM, Redis, JWT, and Jest.
 
 ## Architecture
 
-- **gateway** (HTTP REST, port `3000`): JWT auth, request validation, REST API. Calls core-service over gRPC.
+- **gateway** (HTTP REST, port `3000`): JWT auth, validation, Swagger, REST API. Calls core-service over gRPC.
 - **core-service** (gRPC, port `50051`): business logic, MySQL/TypeORM, Redis predictive search, settlement cron.
 - **proto/banking.proto**: gRPC contract.
 
-Flow:
+```text
 Client -> Gateway (REST + JWT) -> gRPC -> Core Service -> MySQL / Redis
+```
 
-## Tech (mandatory)
-- NestJS, TypeScript, gRPC (`@grpc/grpc-js`)
-- MySQL + TypeORM
-- Redis (`ioredis`)
-- JWT (`@nestjs/jwt`, `passport-jwt`)
-- Jest unit tests
+## Mandatory tech
+
+- NestJS + TypeScript (both services)
+- Microservices: REST gateway + gRPC core service
+- gRPC via `@grpc/grpc-js` / `@grpc/proto-loader`
+- MySQL 8 + TypeORM (entities, repositories, transactions, pessimistic locks)
+- Redis via `ioredis` (prefix indexes + customer cache)
+- JWT via `@nestjs/jwt` + `passport-jwt`
+- Jest unit tests (transfer, search, settlement, auth)
+
+No Docker, AWS, or Kubernetes is used.
 
 ## Prerequisites
+
 - Node.js 20+
-- MySQL 8+
-- Redis 7+
+- MySQL 8+ (`MySQL80` Windows service)
+- Redis 7+ or a Redis-compatible server such as Memurai
 
 ### Windows notes
-- Start the `MySQL80` service (Services app) and make sure the password in `core-service/.env` matches your MySQL root password. The seed script loads `.env` automatically.
-- Redis is not installed by default. Install it locally without Docker, for example:
+
+- Start `MySQL80` and ensure `DB_PASSWORD` in `core-service/.env` matches your MySQL root password.
+- The seed script loads `.env` automatically and creates the database/tables if missing.
+- If Redis is not installed:
   ```powershell
   choco install redis-64 -y
-  redis-server
   ```
-  Then verify with `redis-cli ping` (expect `PONG`). If Redis is down, `npm run seed` stops with a clear message before writing any data.
+  Open a **new** terminal, run `redis-server`, then verify with `redis-cli ping` (`PONG`).
+  Memurai works too; just leave it running on `127.0.0.1:6379`.
 
 ## Setup
 
-1. Create DB:
-```sql
-CREATE DATABASE banking_platform;
+```powershell
+cd "C:\Users\Sai Ambre\OneDrive\Documents\Default Project\banking-platform"
+
+# 1. Env files (skip if you already have them with your real password)
+Copy-Item core-service\.env.example core-service\.env
+Copy-Item gateway\.env.example gateway\.env
+
+# 2. Dependencies
+cd core-service; npm ci; cd ..\gateway; npm ci; cd ..
+
+# 3. Seed 50,000 customers into MySQL + Redis
+cd core-service; npm run seed; cd ..
 ```
 
-2. Configure env:
-```bash
-cp core-service/.env.example core-service/.env
-cp gateway/.env.example gateway/.env
-```
-Update MySQL/Redis/JWT values.
+Run the two services in separate terminals:
 
-3. Install deps:
-```bash
-cd core-service && npm install
-cd ../gateway && npm install
-```
-
-4. Start core service (runs migrations schema sync in dev, starts gRPC on 50051):
-```bash
+```powershell
+# Terminal A
 cd core-service
 npm run start:dev
-```
 
-5. Seed 50,000 customers into MySQL + Redis (new terminal):
-```bash
-cd core-service
-npm run seed
-```
-
-6. Start gateway:
-```bash
+# Terminal B
 cd gateway
 npm run start:dev
 ```
 
-Gateway: `http://localhost:3000`
+- Gateway: `http://localhost:3000`
+- Swagger UI: `http://localhost:3000/api`
 
-## Auth
-Get JWT token:
-```bash
-curl -X POST http://localhost:3000/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"admin123"}'
+## Authentication
+
+All endpoints except `GET /health` and `POST /auth/login` require:
+
+```text
+Authorization: Bearer <accessToken>
 ```
-Use `Authorization: Bearer <token>` for all protected APIs.
+
+Get a token:
+
+```powershell
+$login = Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:3000/auth/login" `
+  -ContentType "application/json" `
+  -Body '{"username":"admin","password":"admin123"}'
+$headers = @{ Authorization = "Bearer $($login.accessToken)" }
+```
 
 ## API
 
-### Customers
+### Customers (JWT)
+
 - `POST /customers`
-```json
-{ "name":"Asha Patil", "email":"asha@example.com", "mobile":"9876543210", "city":"Pune", "state":"MH", "status":"ACTIVE" }
-```
+  ```json
+  { "name":"Asha Patil", "email":"asha@example.com", "mobile":"9876543210", "city":"Pune", "state":"MH", "status":"ACTIVE" }
+  ```
 - `GET /customers?name=asha&city=Pune&state=MH&status=ACTIVE&fromDate=2026-01-01&toDate=2026-12-31&page=1&limit=10&sortBy=createdAt&sortOrder=DESC`
 
-### Accounts
-- `POST /accounts`
-```json
-{ "customerId": 1, "accountType": "SAVINGS", "initialBalance": 1000 }
-```
+Filters are applied with TypeORM QueryBuilder. `sortBy` is whitelisted. `fromDate` and `toDate` are inclusive: the lower bound is `00:00:00.000` and the upper bound is `23:59:59.999`.
 
-### Transfers (JWT required)
+### Accounts (JWT)
+
+- `POST /accounts`
+  ```json
+  { "customerId": 1, "accountType": "SAVINGS", "initialBalance": 1000 }
+  ```
+  Customer must exist and `initialBalance >= 0`.
+
+### Transfers (JWT)
+
 - `POST /transfer`
-```json
-{ "idempotencyKey":"txn-001", "fromAccountId":1, "toAccountId":2, "amount":100.50, "remarks":"rent" }
-```
+  ```json
+  { "idempotencyKey":"txn-001", "fromAccountId":1, "toAccountId":2, "amount":100.50, "remarks":"rent" }
+  ```
 - `GET /transfer/:id`
 
-### Statements (JWT required)
+**Lifecycle:** `PENDING -> SETTLED` (or `FAILED -> FAILED_PERMANENT`).
+
+At initiation the source account is locked and debited (funds reserved) and a `TRANSFER_INITIATED` audit row is written. The destination is **not** credited until the settlement processor succeeds. This makes pending transfers safe to process later and prevents double-spending. A duplicate `idempotencyKey` returns the original transfer instead of creating a new one. A permanently failed transfer refunds the source and writes `TRANSFER_REVERSED`.
+
+### Statements (JWT)
+
 - `GET /statement?accountId=1&fromDate=2026-01-01&toDate=2026-12-31&type=DEBIT&page=1&limit=20`
 - CSV: `GET /statement?accountId=1&format=CSV`
 - PDF: `GET /statement?accountId=1&format=PDF`
 
-### Predictive Search (JWT required)
+### Predictive Search (JWT)
+
 - `GET /search/customers?q=pu`
 
-## Settlement Scheduler
-- Runs daily at **01:00 AM** (`Asia/Kolkata` cron `0 1 * * *`).
-- Picks pending/failed-retryable transfers in batches.
-- Retries failed transfers up to 3 times.
-- Writes audit rows and a failure report to `core-service/reports/`.
+Searches name, city, and state using Redis prefix sets over 50,000 seeded customers. The response includes a measured `tookMs`.
 
-Manual trigger (for demo):
-```bash
+## Settlement Scheduler
+
+- Runs daily at **01:00 AM** (`Asia/Kolkata`, cron `0 1 * * *`).
+- Processes **all eligible batches**, not just the first 100.
+- Each run gets a unique job key, so a manual rerun on the same day can finish remaining work.
+- Failed transfers are retried up to 3 times. On the third failure the reserved amount is refunded and the transfer becomes `FAILED_PERMANENT`.
+- Writes audit rows and a per-run failure report to `core-service/reports/`.
+
+Manual trigger:
+
+```powershell
 cd core-service
 npm run settlement:run
 ```
 
 ## Database
-See `docs/schema.sql`. Tables: `customers`, `accounts`, `transfers`, `transfer_audit`, `settlement_jobs`, `settlement_transactions` with indexes/FKs/unique constraints.
+
+`docs/schema.sql` defines `customers`, `accounts`, `transfers`, `transfer_audit`, `settlement_jobs`, and `settlement_transactions` with indexes, foreign keys, unique constraints, and CHECK constraints (`balance >= 0`, `amount > 0`). TypeORM `synchronize: true` mirrors these in development.
+
+## Redis performance check
+
+With Redis/Memurai running and the 50k seed already imported:
+
+```powershell
+cd core-service
+npm run benchmark:search
+```
+
+Example output:
+
+```text
+Real Redis benchmark: 100 searches over 12500 indexed city entries
+average=17.47ms  p95=29ms  max=49ms  target=100ms
+PASS: target met
+```
+
+The Jest search test uses mocked Redis; this script verifies the **real** target.
 
 ## Tests
-```bash
-cd core-service
-npm test
+
+```powershell
+cd core-service; npm run build; npm test; cd ..
+cd gateway; npm run build; npm test; cd ..
 ```
-Covers transfer, search, and settlement modules.
+
+Captured output is in `docs/test-evidence/`.
+
+Verified locally:
+
+- core-service: 3 suites, 10 tests passed; build passed
+- gateway: 1 suite, 2 tests passed; build passed
 
 ## Notes
-- Transfer uses DB transaction + pessimistic row locks to handle concurrency.
-- `idempotencyKey` unique constraint prevents duplicate transfers.
-- Redis search uses prefix token sets for name/city/state; returns in-memory results.
+
+- Transfers use DB transactions + pessimistic row locks for concurrency safety.
+- DB-level CHECK constraints back up application validation.
+- Date filters are inclusive of the entire `toDate`.
+- Swagger UI documents every endpoint and the JWT bearer scheme.

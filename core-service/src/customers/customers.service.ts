@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
 import { Customer } from '../entities/customer.entity';
+import { endOfDay, startOfDay } from '../common/date-range.util';
 import { CreateCustomerDto, FindCustomersDto } from './dto/customer.dto';
 
 @Injectable()
@@ -35,7 +36,9 @@ export class CustomersService {
     if (dto.city) qb.andWhere('LOWER(c.city) LIKE LOWER(:city)', { city: `%${dto.city}%` });
     if (dto.state) qb.andWhere('LOWER(c.state) LIKE LOWER(:state)', { state: `%${dto.state}%` });
     if (dto.status) qb.andWhere('c.status = :status', { status: dto.status });
-    if (dto.fromDate) qb.andWhere('c.createdAt >= :fromDate', { fromDate: new Date(dto.fromDate) });
-    if (dto.toDate) qb.andWhere('c.createdAt <= :toDate', { toDate: new Date(dto.toDate) });
+    const fromDate = startOfDay(dto.fromDate);
+    const toDate = endOfDay(dto.toDate);
+    if (fromDate) qb.andWhere('c.createdAt >= :fromDate', { fromDate });
+    if (toDate) qb.andWhere('c.createdAt <= :toDate', { toDate });
   }
 }

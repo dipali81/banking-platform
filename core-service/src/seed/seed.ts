@@ -27,6 +27,7 @@ async function seed(): Promise<void> {
   const admin = await mysql.createConnection(connection);
   await admin.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
   await admin.end();
+  const dbConn = await mysql.createConnection({ ...connection, database: dbName });
 
   const ds = new DataSource({
     type: 'mysql',
@@ -76,7 +77,11 @@ async function seed(): Promise<void> {
         status: i % 20 === 0 ? 'INACTIVE' : 'ACTIVE',
       });
     }
-    await customers.upsert(batch, ['email']);
+    const rows = batch.map((c) => [c.name, c.email, c.mobile, c.city, c.state, c.status]);
+    await dbConn.query(
+      'INSERT IGNORE INTO customers (name, email, mobile, city, state, status) VALUES ?',
+      [rows],
+    );
     const saved = await customers.find({ where: { email: In(batch.map((c) => c.email!)) } });
     const pipeline = redis.pipeline();
     for (const c of saved) {
@@ -95,6 +100,7 @@ async function seed(): Promise<void> {
   }
 
   await redis.quit();
+  await dbConn.end();
   await ds.destroy();
 }
 

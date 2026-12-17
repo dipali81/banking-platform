@@ -3,5 +3,7 @@ dist/
 coverage/
 .env
 reports/
+statement*.csv
+statement*.pdf
 *.log
 .DS_Store

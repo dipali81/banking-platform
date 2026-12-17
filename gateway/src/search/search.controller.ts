@@ -1,5 +1,6 @@
 import { Controller, Get, Inject, Query, UseGuards } from '@nestjs/common';
 import { ClientGrpc } from '@nestjs/microservices';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { lastValueFrom } from 'rxjs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { SearchGrpcService } from '../grpc/grpc.interfaces';
@@ -10,6 +11,8 @@ export class SearchDto {
   @IsOptional() limit = 20;
 }
 
+@ApiTags('search')
+@ApiBearerAuth('JWT')
 @Controller('search')
 @UseGuards(JwtAuthGuard)
 export class SearchController {

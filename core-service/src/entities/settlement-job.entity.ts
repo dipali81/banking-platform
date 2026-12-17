@@ -6,7 +6,7 @@ export class SettlementJob {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ length: 30, unique: true })
+  @Column({ length: 60, unique: true })
   jobKey: string;
 
   @Column({ type: 'datetime' })

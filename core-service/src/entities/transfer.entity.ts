@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 import { Account } from './account.entity';
 import { TransferAudit } from './transfer-audit.entity';
 import { SettlementTransaction } from './settlement-transaction.entity';
@@ -7,6 +7,7 @@ import { SettlementTransaction } from './settlement-transaction.entity';
 @Index('idx_transfers_status_created', ['status', 'createdAt'])
 @Index('idx_transfers_from', ['fromAccountId'])
 @Index('idx_transfers_to', ['toAccountId'])
+@Check('chk_transfers_amount_positive', '`amount` > 0')
 export class Transfer {
   @PrimaryGeneratedColumn()
   id: number;

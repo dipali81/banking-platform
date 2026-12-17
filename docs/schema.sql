@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   PRIMARY KEY (id),
   UNIQUE KEY uq_accounts_number (accountNumber),
   KEY idx_accounts_customer (customerId),
+  CONSTRAINT chk_accounts_balance_non_negative CHECK (balance >= 0),
   CONSTRAINT fk_accounts_customer FOREIGN KEY (customerId) REFERENCES customers (id)
 ) ENGINE=InnoDB;
 
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS transfers (
   KEY idx_transfers_status_created (status, createdAt),
   KEY idx_transfers_from (fromAccountId),
   KEY idx_transfers_to (toAccountId),
+  CONSTRAINT chk_transfers_amount_positive CHECK (amount > 0),
   CONSTRAINT fk_transfers_from FOREIGN KEY (fromAccountId) REFERENCES accounts (id),
   CONSTRAINT fk_transfers_to FOREIGN KEY (toAccountId) REFERENCES accounts (id)
 ) ENGINE=InnoDB;
@@ -67,7 +69,7 @@ CREATE TABLE IF NOT EXISTS transfer_audit (
 
 CREATE TABLE IF NOT EXISTS settlement_jobs (
   id INT NOT NULL AUTO_INCREMENT,
-  jobKey VARCHAR(30) NOT NULL,
+  jobKey VARCHAR(60) NOT NULL,
   runDate DATETIME NOT NULL,
   status VARCHAR(20) NOT NULL DEFAULT 'RUNNING',
   total INT NOT NULL DEFAULT 0,
