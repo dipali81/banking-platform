@@ -47,10 +47,12 @@ async function seed(): Promise<void> {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     retryStrategy: () => null,
+    lazyConnect: true,
   });
   redis.on('error', () => undefined);
 
   try {
+    await redis.connect();
     await redis.ping();
   } catch {
     console.error(
