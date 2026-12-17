@@ -23,6 +23,15 @@ Client -> Gateway (REST + JWT) -> gRPC -> Core Service -> MySQL / Redis
 - MySQL 8+
 - Redis 7+
 
+### Windows notes
+- Start the `MySQL80` service (Services app) and make sure the password in `core-service/.env` matches your MySQL root password. The seed script loads `.env` automatically.
+- Redis is not installed by default. Install it locally without Docker, for example:
+  ```powershell
+  choco install redis-64 -y
+  redis-server
+  ```
+  Then verify with `redis-cli ping` (expect `PONG`). If Redis is down, `npm run seed` stops with a clear message before writing any data.
+
 ## Setup
 
 1. Create DB:

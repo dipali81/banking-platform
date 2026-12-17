@@ -1,7 +1,13 @@
+import 'dotenv/config';
 import 'reflect-metadata';
 import { DataSource, In } from 'typeorm';
 import Redis from 'ioredis';
+import { Account } from '../entities/account.entity';
 import { Customer } from '../entities/customer.entity';
+import { SettlementJob } from '../entities/settlement-job.entity';
+import { SettlementTransaction } from '../entities/settlement-transaction.entity';
+import { Transfer } from '../entities/transfer.entity';
+import { TransferAudit } from '../entities/transfer-audit.entity';
 import { searchPrefixes } from '../search/search-prefixes.util';
 
 const TOTAL = 50000;
@@ -17,7 +23,7 @@ async function seed(): Promise<void> {
     username: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'banking_platform',
-    entities: [Customer],
+    entities: [Customer, Account, Transfer, TransferAudit, SettlementJob, SettlementTransaction],
     synchronize: false,
   });
   await ds.initialize();
@@ -25,7 +31,23 @@ async function seed(): Promise<void> {
   const redis = new Redis({
     host: process.env.REDIS_HOST || '127.0.0.1',
     port: Number(process.env.REDIS_PORT || 6379),
+    connectTimeout: 3000,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    retryStrategy: () => null,
   });
+  redis.on('error', () => undefined);
+
+  try {
+    await redis.ping();
+  } catch {
+    console.error(
+      `Redis is not reachable at ${process.env.REDIS_HOST || '127.0.0.1'}:${process.env.REDIS_PORT || 6379}. ` +
+        'Start Redis locally before running npm run seed.',
+    );
+    await ds.destroy();
+    process.exit(1);
+  }
 
   for (let offset = 0; offset < TOTAL; offset += CHUNK) {
     const batch: Partial<Customer>[] = [];

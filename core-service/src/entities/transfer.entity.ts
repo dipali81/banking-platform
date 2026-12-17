@@ -34,13 +34,13 @@ export class Transfer {
   @Column({ length: 20, default: 'PENDING' })
   status: string;
 
-  @Column({ length: 255, nullable: true })
+  @Column({ type: 'varchar', length: 255, nullable: true })
   remarks: string | null;
 
-  @Column({ length: 255, nullable: true })
+  @Column({ type: 'varchar', length: 255, nullable: true })
   failureReason: string | null;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ type: 'varchar', length: 100, nullable: true })
   initiatedBy: string | null;
 
   @CreateDateColumn()
