@@ -1,0 +1,68 @@
+import 'reflect-metadata';
+import { DataSource, In } from 'typeorm';
+import Redis from 'ioredis';
+import { Customer } from '../entities/customer.entity';
+import { searchPrefixes } from '../search/search-prefixes.util';
+
+const TOTAL = 50000;
+const CHUNK = 1000;
+const CITIES = ['Pune', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Kolkata', 'Ahmedabad', 'Jaipur'];
+const STATES = ['MH', 'KA', 'TS', 'TN', 'WB', 'GJ', 'RJ', 'DL'];
+
+async function seed(): Promise<void> {
+  const ds = new DataSource({
+    type: 'mysql',
+    host: process.env.DB_HOST || 'localhost',
+    port: Number(process.env.DB_PORT || 3306),
+    username: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    database: process.env.DB_NAME || 'banking_platform',
+    entities: [Customer],
+    synchronize: false,
+  });
+  await ds.initialize();
+  const customers = ds.getRepository(Customer);
+  const redis = new Redis({
+    host: process.env.REDIS_HOST || '127.0.0.1',
+    port: Number(process.env.REDIS_PORT || 6379),
+  });
+
+  for (let offset = 0; offset < TOTAL; offset += CHUNK) {
+    const batch: Partial<Customer>[] = [];
+    for (let i = offset; i < offset + CHUNK; i++) {
+      const city = CITIES[i % CITIES.length];
+      batch.push({
+        name: `Customer ${i}`,
+        email: `customer${i}@example.com`,
+        mobile: `9${String(i).padStart(9, '0')}`,
+        city,
+        state: STATES[i % STATES.length],
+        status: i % 20 === 0 ? 'INACTIVE' : 'ACTIVE',
+      });
+    }
+    await customers.upsert(batch, ['email']);
+    const saved = await customers.find({ where: { email: In(batch.map((c) => c.email!)) } });
+    const pipeline = redis.pipeline();
+    for (const c of saved) {
+      pipeline.set(`cust:${c.id}`, JSON.stringify({
+        id: c.id, name: c.name, email: c.email, mobile: c.mobile,
+        city: c.city, state: c.state, status: c.status,
+      }));
+      for (const field of ['name', 'city', 'state'] as const) {
+        for (const prefix of searchPrefixes(String(c[field]))) {
+          pipeline.sadd(`idx:${field}:${prefix}`, String(c.id));
+        }
+      }
+    }
+    await pipeline.exec();
+    console.log(`Seeded ${Math.min(offset + CHUNK, TOTAL)}/${TOTAL}`);
+  }
+
+  await redis.quit();
+  await ds.destroy();
+}
+
+seed().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

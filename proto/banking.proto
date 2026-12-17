@@ -1,0 +1,150 @@
+syntax = "proto3";
+
+package banking;
+
+service CustomerService {
+  rpc CreateCustomer (CreateCustomerRequest) returns (CustomerResponse);
+  rpc FindCustomers (FindCustomersRequest) returns (FindCustomersResponse);
+}
+
+service AccountService {
+  rpc CreateAccount (CreateAccountRequest) returns (AccountResponse);
+}
+
+service TransferService {
+  rpc CreateTransfer (CreateTransferRequest) returns (TransferResponse);
+  rpc GetTransfer (GetTransferRequest) returns (TransferResponse);
+}
+
+service StatementService {
+  rpc GetStatement (GetStatementRequest) returns (GetStatementResponse);
+}
+
+service SearchService {
+  rpc SearchCustomers (SearchCustomersRequest) returns (SearchCustomersResponse);
+}
+
+message CreateCustomerRequest {
+  string name = 1;
+  string email = 2;
+  string mobile = 3;
+  string city = 4;
+  string state = 5;
+  string status = 6;
+}
+
+message CustomerResponse {
+  int32 id = 1;
+  string name = 2;
+  string email = 3;
+  string mobile = 4;
+  string city = 5;
+  string state = 6;
+  string status = 7;
+  string createdAt = 8;
+}
+
+message FindCustomersRequest {
+  string name = 1;
+  string mobile = 2;
+  string city = 3;
+  string state = 4;
+  string status = 5;
+  string fromDate = 6;
+  string toDate = 7;
+  int32 page = 8;
+  int32 limit = 9;
+  string sortBy = 10;
+  string sortOrder = 11;
+}
+
+message FindCustomersResponse {
+  repeated CustomerResponse data = 1;
+  int32 total = 2;
+  int32 page = 3;
+  int32 limit = 4;
+}
+
+message CreateAccountRequest {
+  int32 customerId = 1;
+  string accountType = 2;
+  double initialBalance = 3;
+}
+
+message AccountResponse {
+  int32 id = 1;
+  int32 customerId = 2;
+  string accountNumber = 3;
+  string accountType = 4;
+  double balance = 5;
+  string status = 6;
+  string createdAt = 7;
+}
+
+message CreateTransferRequest {
+  string idempotencyKey = 1;
+  int32 fromAccountId = 2;
+  int32 toAccountId = 3;
+  double amount = 4;
+  string remarks = 5;
+  string initiatedBy = 6;
+}
+
+message GetTransferRequest {
+  int32 id = 1;
+}
+
+message TransferResponse {
+  int32 id = 1;
+  string idempotencyKey = 2;
+  int32 fromAccountId = 3;
+  int32 toAccountId = 4;
+  double amount = 5;
+  string status = 6;
+  string remarks = 7;
+  string failureReason = 8;
+  string initiatedBy = 9;
+  string createdAt = 10;
+  string updatedAt = 11;
+}
+
+message GetStatementRequest {
+  int32 accountId = 1;
+  string fromDate = 2;
+  string toDate = 3;
+  string type = 4; // CREDIT | DEBIT | ALL
+  int32 page = 5;
+  int32 limit = 6;
+  string format = 7; // JSON | CSV | PDF
+}
+
+message StatementEntry {
+  int32 transferId = 1;
+  string date = 2;
+  string type = 3;
+  double amount = 4;
+  int32 counterpartyAccountId = 5;
+  string remarks = 6;
+  string status = 7;
+}
+
+message GetStatementResponse {
+  repeated StatementEntry data = 1;
+  int32 total = 2;
+  int32 page = 3;
+  int32 limit = 4;
+  string format = 5;
+  string fileName = 6;
+  string fileContentBase64 = 7;
+  string contentType = 8;
+}
+
+message SearchCustomersRequest {
+  string q = 1;
+  int32 limit = 2;
+}
+
+message SearchCustomersResponse {
+  repeated CustomerResponse data = 1;
+  int32 tookMs = 2;
+}
