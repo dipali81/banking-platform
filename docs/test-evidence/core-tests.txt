@@ -2,11 +2,14 @@
 > core-service@1.0.0 test
 > jest --runInBand
 
-PASS src/transfers/transfers.service.spec.ts (5.047 s)
-PASS src/search/search.service.spec.ts
+[Nest] 14068  - 18/12/2026, 1:20:45 pm   ERROR [HealthController] DB health check failed: mysql down
+PASS src/health/health.controller.spec.ts (9.379 s)
 PASS src/settlement/settlement.service.spec.ts
-Test Suites: 3 passed, 3 total
-Tests:       10 passed, 10 total
+PASS src/transfers/transfers.service.spec.ts
+PASS src/search/search.service.spec.ts
+
+Test Suites: 4 passed, 4 total
+Tests:       14 passed, 14 total
 Snapshots:   0 total
-Time:        6.224 s, estimated 9 s
+Time:        12.338 s
 Ran all test suites.

@@ -1,10 +1,10 @@
-import { Controller, Get, Inject, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Inject, OnModuleInit, Query, UseGuards } from '@nestjs/common';
 import { ClientGrpc } from '@nestjs/microservices';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { lastValueFrom } from 'rxjs';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { SearchGrpcService } from '../grpc/grpc.interfaces';
 import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { GrpcClientService } from '../common/grpc-client.service';
+import { SearchGrpcService } from '../grpc/grpc.interfaces';
 
 export class SearchDto {
   @IsString() @IsNotEmpty() q!: string;
@@ -15,15 +15,27 @@ export class SearchDto {
 @ApiBearerAuth('JWT')
 @Controller('search')
 @UseGuards(JwtAuthGuard)
-export class SearchController {
-  private readonly search: SearchGrpcService;
+export class SearchController implements OnModuleInit {
+  private search!: SearchGrpcService;
 
-  constructor(@Inject('BANKING_PACKAGE') client: ClientGrpc) {
-    this.search = client.getService<SearchGrpcService>('SearchService');
+  constructor(
+    @Inject('BANKING_PACKAGE') private readonly client: ClientGrpc,
+    private readonly grpc: GrpcClientService,
+  ) {}
+
+  onModuleInit() {
+    this.search = this.client.getService<SearchGrpcService>('SearchService');
   }
 
   @Get('customers')
   customers(@Query() dto: SearchDto) {
-    return lastValueFrom(this.search.searchCustomers({ q: dto.q, limit: Number(dto.limit) || 20 }));
+    return this.grpc.call(
+      this.search.searchCustomers(
+        { q: dto.q, limit: Number(dto.limit) || 20 },
+        this.grpc.metadata(),
+        this.grpc.callOptions(),
+      ),
+      'SearchService.SearchCustomers',
+    );
   }
 }

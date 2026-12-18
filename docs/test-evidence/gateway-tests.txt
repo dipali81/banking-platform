@@ -2,12 +2,12 @@
 > banking-gateway@1.0.0 test
 > jest --runInBand
 
+[Nest] 15504  - 18/12/2026, 1:21:04 pm   ERROR [GrpcClientService] Test.Call gRPC error code=14 message=connection refused
+PASS src/common/grpc-client.service.spec.ts (5.338 s)
 PASS src/auth/auth.service.spec.ts
-  AuthService
-    √ signs a JWT for valid credentials (3 ms)
-    √ rejects invalid credentials (2 ms)
-Test Suites: 1 passed, 1 total
-Tests:       2 passed, 2 total
+
+Test Suites: 2 passed, 2 total
+Tests:       5 passed, 5 total
 Snapshots:   0 total
-Time:        4.118 s
+Time:        6.479 s
 Ran all test suites.

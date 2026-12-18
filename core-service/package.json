@@ -9,6 +9,7 @@
     "start:prod": "node dist/main.js",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",
+    "migrate": "ts-node -r tsconfig-paths/register src/database/migrate.ts",
     "seed": "ts-node -r tsconfig-paths/register src/seed/seed.ts",
     "benchmark:search": "ts-node -r tsconfig-paths/register src/search/benchmark.ts",
     "settlement:run": "ts-node -r tsconfig-paths/register src/settlement/run-once.ts"

@@ -1,9 +1,9 @@
-import { Body, Controller, Inject, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Inject, OnModuleInit, Post, UseGuards } from '@nestjs/common';
 import { ClientGrpc } from '@nestjs/microservices';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { lastValueFrom } from 'rxjs';
 import { IsInt, IsNotEmpty, IsNumber, IsString, Min } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { GrpcClientService } from '../common/grpc-client.service';
 import { AccountGrpcService } from '../grpc/grpc.interfaces';
 
 export class CreateAccountDto {
@@ -16,15 +16,23 @@ export class CreateAccountDto {
 @ApiBearerAuth('JWT')
 @Controller('accounts')
 @UseGuards(JwtAuthGuard)
-export class AccountsController {
-  private readonly accounts: AccountGrpcService;
+export class AccountsController implements OnModuleInit {
+  private accounts!: AccountGrpcService;
 
-  constructor(@Inject('BANKING_PACKAGE') client: ClientGrpc) {
-    this.accounts = client.getService<AccountGrpcService>('AccountService');
+  constructor(
+    @Inject('BANKING_PACKAGE') private readonly client: ClientGrpc,
+    private readonly grpc: GrpcClientService,
+  ) {}
+
+  onModuleInit() {
+    this.accounts = this.client.getService<AccountGrpcService>('AccountService');
   }
 
   @Post()
   create(@Body() dto: CreateAccountDto) {
-    return lastValueFrom(this.accounts.createAccount(dto));
+    return this.grpc.call(
+      this.accounts.createAccount(dto, this.grpc.metadata(), this.grpc.callOptions()),
+      'AccountService.CreateAccount',
+    );
   }
 }

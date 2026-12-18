@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { DataSource, In } from 'typeorm';
 import Redis from 'ioredis';
 import mysql from 'mysql2/promise';
+import { applySchema } from '../database/migrate';
 import { Account } from '../entities/account.entity';
 import { Customer } from '../entities/customer.entity';
 import { SettlementJob } from '../entities/settlement-job.entity';
@@ -23,10 +24,10 @@ async function seed(): Promise<void> {
     port: Number(process.env.DB_PORT || 3306),
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
+    allowPublicKeyRetrieval: (process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL || 'false') === 'true',
   };
-  const admin = await mysql.createConnection(connection);
-  await admin.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
-  await admin.end();
+  // Production-safe path: apply the canonical schema instead of TypeORM sync.
+  await applySchema();
   const dbConn = await mysql.createConnection({ ...connection, database: dbName });
 
   const ds = new DataSource({
@@ -37,7 +38,7 @@ async function seed(): Promise<void> {
     password: connection.password,
     database: dbName,
     entities: [Customer, Account, Transfer, TransferAudit, SettlementJob, SettlementTransaction],
-    synchronize: true,
+    synchronize: false,
   });
   await ds.initialize();
   const customers = ds.getRepository(Customer);

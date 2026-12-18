@@ -24,6 +24,10 @@ service SearchService {
   rpc SearchCustomers (SearchCustomersRequest) returns (SearchCustomersResponse);
 }
 
+service HealthService {
+  rpc Check (HealthCheckRequest) returns (HealthCheckResponse);
+}
+
 message CreateCustomerRequest {
   string name = 1;
   string email = 2;
@@ -147,4 +151,14 @@ message SearchCustomersRequest {
 message SearchCustomersResponse {
   repeated CustomerResponse data = 1;
   int32 tookMs = 2;
+}
+
+message HealthCheckRequest {}
+
+message HealthCheckResponse {
+  string status = 1;
+  string service = 2;
+  string timestamp = 3;
+  bool db = 4;
+  bool redis = 5;
 }

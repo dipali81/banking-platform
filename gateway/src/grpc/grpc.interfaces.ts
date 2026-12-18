@@ -1,3 +1,4 @@
+import { CallOptions, Metadata } from '@grpc/grpc-js';
 import { Observable } from 'rxjs';
 
 export interface CustomerResponse {
@@ -29,23 +30,23 @@ export interface StatementResponse {
 export interface SearchHit extends CustomerResponse {}
 
 export interface CustomerGrpcService {
-  createCustomer(data: unknown): Observable<CustomerResponse>;
-  findCustomers(data: unknown): Observable<{ data: CustomerResponse[]; total: number; page: number; limit: number }>;
+  createCustomer(data: unknown, metadata?: Metadata, options?: CallOptions): Observable<CustomerResponse>;
+  findCustomers(data: unknown, metadata?: Metadata, options?: CallOptions): Observable<{ data: CustomerResponse[]; total: number; page: number; limit: number }>;
 }
 
 export interface AccountGrpcService {
-  createAccount(data: unknown): Observable<AccountResponse>;
+  createAccount(data: unknown, metadata?: Metadata, options?: CallOptions): Observable<AccountResponse>;
 }
 
 export interface TransferGrpcService {
-  createTransfer(data: unknown): Observable<TransferResponse>;
-  getTransfer(data: unknown): Observable<TransferResponse>;
+  createTransfer(data: unknown, metadata?: Metadata, options?: CallOptions): Observable<TransferResponse>;
+  getTransfer(data: unknown, metadata?: Metadata, options?: CallOptions): Observable<TransferResponse>;
 }
 
 export interface StatementGrpcService {
-  getStatement(data: unknown): Observable<StatementResponse>;
+  getStatement(data: unknown, metadata?: Metadata, options?: CallOptions): Observable<StatementResponse>;
 }
 
 export interface SearchGrpcService {
-  searchCustomers(data: unknown): Observable<{ data: SearchHit[]; tookMs: number }>;
+  searchCustomers(data: unknown, metadata?: Metadata, options?: CallOptions): Observable<{ data: SearchHit[]; tookMs: number }>;
 }

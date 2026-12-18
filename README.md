@@ -4,9 +4,9 @@ NestJS + gRPC microservices banking platform: MySQL, TypeORM, Redis, JWT, and Je
 
 ## Architecture
 
-- **gateway** (HTTP REST, port `3000`): JWT auth, validation, Swagger, REST API. Calls core-service over gRPC.
-- **core-service** (gRPC, port `50051`): business logic, MySQL/TypeORM, Redis predictive search, settlement cron.
-- **proto/banking.proto**: gRPC contract.
+- **gateway** (HTTP REST, port `3000`): JWT auth, validation, throttling, Swagger, structured logs, metrics, REST API. Calls core-service over gRPC.
+- **core-service** (gRPC, port `50051`): business logic, MySQL/TypeORM, Redis predictive search, settlement cron, dependency health checks.
+- **proto/banking.proto**: gRPC contract, including `HealthService.Check`.
 
 ```text
 Client -> Gateway (REST + JWT) -> gRPC -> Core Service -> MySQL / Redis
@@ -20,7 +20,7 @@ Client -> Gateway (REST + JWT) -> gRPC -> Core Service -> MySQL / Redis
 - MySQL 8 + TypeORM (entities, repositories, transactions, pessimistic locks)
 - Redis via `ioredis` (prefix indexes + customer cache)
 - JWT via `@nestjs/jwt` + `passport-jwt`
-- Jest unit tests (transfer, search, settlement, auth)
+- Jest unit tests (transfer, search, settlement, auth, health, gRPC resilience)
 
 No Docker, AWS, or Kubernetes is used.
 
@@ -33,7 +33,7 @@ No Docker, AWS, or Kubernetes is used.
 ### Windows notes
 
 - Start `MySQL80` and ensure `DB_PASSWORD` in `core-service/.env` matches your MySQL root password.
-- The seed script loads `.env` automatically and creates the database/tables if missing.
+- If your local MySQL uses `caching_sha2_password` without TLS, keep `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true` in the local `.env`. Production must set it to `false` and use TLS.
 - If Redis is not installed:
   ```powershell
   choco install redis-64 -y
@@ -46,16 +46,23 @@ No Docker, AWS, or Kubernetes is used.
 ```powershell
 cd "C:\Users\Sai Ambre\OneDrive\Documents\Default Project\banking-platform"
 
-# 1. Env files (skip if you already have them with your real password)
+# 1. Env files (set real secrets/passwords before running)
 Copy-Item core-service\.env.example core-service\.env
 Copy-Item gateway\.env.example gateway\.env
 
 # 2. Dependencies
 cd core-service; npm ci; cd ..\gateway; npm ci; cd ..
 
-# 3. Seed 50,000 customers into MySQL + Redis
-cd core-service; npm run seed; cd ..
+# 3. Apply the canonical schema and seed 50,000 customers into MySQL + Redis
+cd core-service
+npm run migrate
+npm run seed
+cd ..
 ```
+
+`npm run migrate` applies `docs/schema.sql` idempotently and adds any missing additive
+constraints. The app never uses TypeORM `synchronize` by default; production startup
+fails fast if it is enabled.
 
 Run the two services in separate terminals:
 
@@ -71,24 +78,33 @@ npm run start:dev
 
 - Gateway: `http://localhost:3000`
 - Swagger UI: `http://localhost:3000/api`
+- Liveness: `GET /health/live`
+- Readiness (checks core gRPC + DB + Redis): `GET /health/ready`
+- Metrics (JWT required): `GET /metrics`
 
 ## Authentication
 
-All endpoints except `GET /health` and `POST /auth/login` require:
+All endpoints except `GET /health`, `GET /health/live`, `GET /health/ready`, and
+`POST /auth/login` require:
 
 ```text
 Authorization: Bearer <accessToken>
 ```
 
-Get a token:
+Get a token using the credentials configured in `gateway/.env`:
 
 ```powershell
+$authUser = (Get-Content gateway\.env | Where-Object { $_ -match '^AUTH_USER=' } | Select-Object -Last 1).Split('=', 2)[1]
+$authPass = (Get-Content gateway\.env | Where-Object { $_ -match '^AUTH_PASSWORD=' } | Select-Object -Last 1).Split('=', 2)[1]
 $login = Invoke-RestMethod -Method Post `
   -Uri "http://localhost:3000/auth/login" `
   -ContentType "application/json" `
-  -Body '{"username":"admin","password":"admin123"}'
+  -Body (@{ username = $authUser; password = $authPass } | ConvertTo-Json -Compress)
 $headers = @{ Authorization = "Bearer $($login.accessToken)" }
 ```
+
+Startup validation rejects placeholder JWT secrets and default credentials when
+`NODE_ENV=production`. Login is rate-limited (10 attempts/minute).
 
 ## API
 
@@ -100,7 +116,9 @@ $headers = @{ Authorization = "Bearer $($login.accessToken)" }
   ```
 - `GET /customers?name=asha&city=Pune&state=MH&status=ACTIVE&fromDate=2026-01-01&toDate=2026-12-31&page=1&limit=10&sortBy=createdAt&sortOrder=DESC`
 
-Filters are applied with TypeORM QueryBuilder. `sortBy` is whitelisted. `fromDate` and `toDate` are inclusive: the lower bound is `00:00:00.000` and the upper bound is `23:59:59.999`.
+Filters are applied with TypeORM QueryBuilder. `sortBy` is whitelisted. `fromDate` and
+`toDate` are inclusive: the lower bound is `00:00:00.000` and the upper bound is
+`23:59:59.999`.
 
 ### Accounts (JWT)
 
@@ -120,7 +138,12 @@ Filters are applied with TypeORM QueryBuilder. `sortBy` is whitelisted. `fromDat
 
 **Lifecycle:** `PENDING -> SETTLED` (or `FAILED -> FAILED_PERMANENT`).
 
-At initiation the source account is locked and debited (funds reserved) and a `TRANSFER_INITIATED` audit row is written. The destination is **not** credited until the settlement processor succeeds. This makes pending transfers safe to process later and prevents double-spending. A duplicate `idempotencyKey` returns the original transfer instead of creating a new one. A permanently failed transfer refunds the source and writes `TRANSFER_REVERSED`.
+At initiation the source account is locked and debited (funds reserved) and a
+`TRANSFER_INITIATED` audit row is written. The destination is **not** credited until the
+settlement processor succeeds. This makes pending transfers safe to process later and
+prevents double-spending. A duplicate `idempotencyKey` returns the original transfer
+instead of creating a new one. A permanently failed transfer refunds the source and
+writes `TRANSFER_REVERSED`.
 
 ### Statements (JWT)
 
@@ -132,14 +155,21 @@ At initiation the source account is locked and debited (funds reserved) and a `T
 
 - `GET /search/customers?q=pu`
 
-Searches name, city, and state using Redis prefix sets over 50,000 seeded customers. The response includes a measured `tookMs`.
+Searches name, city, and state using Redis prefix sets over 50,000 seeded customers.
+The response includes a measured `tookMs`.
 
 ## Settlement Scheduler
 
 - Runs daily at **01:00 AM** (`Asia/Kolkata`, cron `0 1 * * *`).
 - Processes **all eligible batches**, not just the first 100.
 - Each run gets a unique job key, so a manual rerun on the same day can finish remaining work.
-- Failed transfers are retried up to 3 times. On the third failure the reserved amount is refunded and the transfer becomes `FAILED_PERMANENT`.
+- Each transfer is settled atomically: DB transaction + pessimistic transfer lock +
+  status/attempt recheck. Destination credit, settlement record, audit row, and status
+  update commit together.
+- `UNIQUE (transferId, attempt)` on `settlement_transactions` prevents duplicate credits
+  from concurrent workers.
+- Failed transfers are retried up to 3 times. On the third failure the reserved amount is
+  refunded and the transfer becomes `FAILED_PERMANENT`.
 - Writes audit rows and a per-run failure report to `core-service/reports/`.
 
 Manual trigger:
@@ -151,7 +181,11 @@ npm run settlement:run
 
 ## Database
 
-`docs/schema.sql` defines `customers`, `accounts`, `transfers`, `transfer_audit`, `settlement_jobs`, and `settlement_transactions` with indexes, foreign keys, unique constraints, and CHECK constraints (`balance >= 0`, `amount > 0`). TypeORM `synchronize: true` mirrors these in development.
+`docs/schema.sql` defines `customers`, `accounts`, `transfers`, `transfer_audit`,
+`settlement_jobs`, and `settlement_transactions` with indexes, foreign keys, unique
+constraints, and CHECK constraints (`balance >= 0`, `amount > 0`). Apply it with
+`npm run migrate`. `DB_SYNCHRONIZE` defaults to `false` and is rejected in production.
+Pool size, timeouts, and retry behavior are configurable through `DB_*` env vars.
 
 ## Redis performance check
 
@@ -166,11 +200,28 @@ Example output:
 
 ```text
 Real Redis benchmark: 100 searches over 12500 indexed city entries
-average=17.47ms  p95=29ms  max=49ms  target=100ms
+average=20.09ms  p95=40ms  max=60ms  target=100ms
 PASS: target met
 ```
 
 The Jest search test uses mocked Redis; this script verifies the **real** target.
+
+## Production hardening
+
+- **Graceful shutdown:** both services handle `SIGINT`/`SIGTERM`, stop accepting work,
+  close HTTP/gRPC/DB/Redis resources, and force-exit only after `SHUTDOWN_TIMEOUT_MS`.
+  Core gRPC uses `gracefulShutdown: true`.
+- **gRPC resilience:** bounded `GRPC_CALL_TIMEOUT_MS` deadlines and explicit status-code
+  mapping (400/401/403/404/409/429/503/504). Transfer creation is never blindly retried.
+- **Health:** `/health/live` is shallow; `/health/ready` checks core gRPC and verifies
+  the core service's MySQL and Redis probes.
+- **Validation/security:** whitelist + transform + reject unknown fields, fail-fast env
+  validation in production, throttled global requests and stricter login limit, safe
+  error responses without internal stack leakage.
+- **Observability:** single-line JSON logs with `x-request-id` correlation propagated
+  gateway -> core gRPC; HTTP/gRPC Prometheus-style counters at `GET /metrics`.
+- **Redis:** connection errors are logged and `quit()` is called during shutdown;
+  search failures map to `503` instead of leaking internals.
 
 ## Tests
 
@@ -183,8 +234,10 @@ Captured output is in `docs/test-evidence/`.
 
 Verified locally:
 
-- core-service: 3 suites, 10 tests passed; build passed
-- gateway: 1 suite, 2 tests passed; build passed
+- core-service: 4 suites, 14 tests passed; build passed
+- gateway: 2 suites, 5 tests passed; build passed
+- real Redis benchmark: PASS (average 20.09ms, p95 40ms, max 60ms)
+- live readiness/structured-logging smoke: `docs/test-evidence/production-smoke.txt`
 
 ## Notes
 

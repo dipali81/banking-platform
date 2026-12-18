@@ -1,3 +1,5 @@
+-- Canonical schema. Apply with: cd core-service && npm run migrate
+-- This script is idempotent; additive constraint migrations are handled by migrate.ts.
 CREATE DATABASE IF NOT EXISTS banking_platform;
 USE banking_platform;
 
@@ -89,6 +91,7 @@ CREATE TABLE IF NOT EXISTS settlement_transactions (
   error TEXT NULL,
   createdAt DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
+  UNIQUE KEY uq_settlement_tx_transfer_attempt (transferId, attempt),
   KEY idx_settlement_tx_job (jobId),
   KEY idx_settlement_tx_transfer (transferId),
   CONSTRAINT fk_settlement_tx_job FOREIGN KEY (jobId) REFERENCES settlement_jobs (id),

@@ -1,0 +1,33 @@
+Production hardening smoke checks (local MySQL 8 + Memurai, 18 Dec 2026)
+
+1) Migration (production-safe path, no TypeORM synchronize)
+> cd core-service && npm run migrate
+> core-service@1.0.0 migrate
+> ts-node -r tsconfig-paths/register src/database/migrate.ts
+Database schema is up to date.
+
+2) Live readiness (both services started from dist/main.js)
+GET http://localhost:3000/health/live        -> status=UP
+GET http://localhost:3000/health/ready       -> status=UP
+     dependencies.core.db=true
+     dependencies.core.redis=true
+POST /auth/login                             -> 200 token issued
+GET  /search/customers?q=pu&limit=2          -> 200, 2 hits, tookMs=28
+GET  /metrics (JWT)                          -> http_requests_total + grpc_client_calls_total present
+
+3) Correlation / structured logging
+Request header x-request-id: smoke-correlation-001
+Response header x-request-id: echoed
+Gateway JSON log contains request id: true
+Core JSON log contains request id: true
+Gateway and core logs are single-line JSON: true
+
+4) Graceful shutdown
+Both services register SIGINT/SIGTERM handlers, call app.close(), close DB/Redis/gRPC
+resources, and force-exit only after SHUTDOWN_TIMEOUT_MS (default 10000ms).
+Core gRPC server uses gracefulShutdown: true.
+
+5) Atomic/idempotent settlement
+Unit tests cover atomic destination credit, status recheck, max 3 attempts,
+refund on permanent failure, batch draining, and duplicate-attempt protection.
+DB constraint: UNIQUE (transferId, attempt) on settlement_transactions.

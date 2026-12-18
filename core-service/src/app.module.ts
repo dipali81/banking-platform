@@ -14,25 +14,41 @@ import { Transfer } from './entities/transfer.entity';
 import { TransferAudit } from './entities/transfer-audit.entity';
 import { SettlementJob } from './entities/settlement-job.entity';
 import { SettlementTransaction } from './entities/settlement-transaction.entity';
+import { ObservabilityModule } from './common/observability.module';
+import { validateEnv } from './common/env.validation';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+    ObservabilityModule,
     ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (cfg: ConfigService) => ({
-        type: 'mysql',
+        type: 'mysql' as const,
         host: cfg.get('DB_HOST', 'localhost'),
         port: parseInt(cfg.get('DB_PORT', '3306'), 10),
         username: cfg.get('DB_USER', 'root'),
-        password: cfg.get('DB_PASSWORD', ''),
-        database: cfg.get('DB_NAME', 'banking_platform'),
+        password: cfg.get<string>('DB_PASSWORD', ''),
+        database: cfg.get<string>('DB_NAME', 'banking_platform'),
         entities: [Customer, Account, Transfer, TransferAudit, SettlementJob, SettlementTransaction],
-        synchronize: true, // dev convenience; migrations recommended for prod
-        logging: false,
+        // Production safety: never auto-sync schema. Use migrations/schema.sql.
+        synchronize: cfg.get('DB_SYNCHRONIZE', 'false') === 'true',
+        migrationsRun: cfg.get('DB_MIGRATIONS_RUN', 'false') === 'true',
+        logging: cfg.get('DB_LOGGING', 'false') === 'true',
+        retryAttempts: Number(cfg.get('DB_RETRY_ATTEMPTS', '5')),
+        retryDelay: Number(cfg.get('DB_RETRY_DELAY_MS', '2000')),
+        connectTimeout: Number(cfg.get('DB_CONNECT_TIMEOUT_MS', '10000')),
+        extra: {
+          allowPublicKeyRetrieval: cfg.get('DB_ALLOW_PUBLIC_KEY_RETRIEVAL', 'false') === 'true',
+          connectionLimit: Number(cfg.get('DB_POOL_SIZE', '10')),
+          waitForConnections: true,
+          queueLimit: 0,
+        },
       }),
     }),
+    HealthModule,
     CustomersModule,
     AccountsModule,
     TransfersModule,

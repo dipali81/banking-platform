@@ -3,12 +3,18 @@ import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { Account } from '../entities/account.entity';
 import { Transfer } from '../entities/transfer.entity';
 import { TransferAudit } from '../entities/transfer-audit.entity';
 import { SettlementJob } from '../entities/settlement-job.entity';
 import { SettlementTransaction } from '../entities/settlement-transaction.entity';
+
+type SettlementOutcome =
+  | { status: 'SETTLED' }
+  | { status: 'FAILED'; error: string }
+  | { status: 'FAILED_PERMANENT'; error: string }
+  | { status: 'SKIPPED' };
 
 @Injectable()
 export class SettlementService {
@@ -26,7 +32,12 @@ export class SettlementService {
   @Cron('0 1 * * *', { timeZone: 'Asia/Kolkata' })
   async handleCron(): Promise<void> {
     this.logger.log('Daily settlement processor started');
-    await this.process();
+    try {
+      await this.process();
+    } catch (error) {
+      // Never crash the scheduler tick; log and let the next run retry.
+      this.logger.error('Daily settlement processor failed', error instanceof Error ? error.stack : String(error));
+    }
   }
 
   async process(batchSize = 100): Promise<SettlementJob> {
@@ -47,48 +58,29 @@ export class SettlementService {
       if (!batch.length) break;
 
       for (const transfer of batch) {
-        const attempt = (await this.items.count({ where: { transferId: transfer.id } })) + 1;
-        const error = await this.creditDestination(transfer, attempt);
-
-        if (error) {
-          failed++;
-          const permanent = attempt >= SettlementService.MAX_ATTEMPTS;
-          const status = permanent ? 'FAILED_PERMANENT' : 'FAILED';
-          await this.items.save(
-            this.items.create({ jobId: job.id, transferId: transfer.id, attempt, status: 'FAILED', error }),
-          );
-          await this.audits.save(
-            this.audits.create({ transferId: transfer.id, action: 'SETTLEMENT_FAILED', detail: error }),
-          );
-          if (permanent) {
-            await this.refundSource(transfer);
-            await this.audits.save(
-              this.audits.create({
-                transferId: transfer.id,
-                action: 'TRANSFER_REVERSED',
-                detail: `Reserved amount refunded after ${attempt} failed attempts`,
-              }),
-            );
+        total++;
+        try {
+          const outcome = await this.settleOne(job.id, transfer.id);
+          if (outcome.status === 'SETTLED') {
+            succeeded++;
+          } else if (outcome.status === 'FAILED' || outcome.status === 'FAILED_PERMANENT') {
+            failed++;
+            failures.push(`${transfer.id},${transfer.idempotencyKey},${outcome.status},${this.csv(outcome.error)}`);
           }
-          await this.transfers.update(transfer.id, { status, failureReason: error });
-          failures.push(`${transfer.id},${transfer.idempotencyKey},${attempt},${error}`);
-        } else {
-          succeeded++;
-          await this.items.save(
-            this.items.create({ jobId: job.id, transferId: transfer.id, attempt, status: 'SUCCESS', error: null }),
-          );
-          await this.audits.save(
-            this.audits.create({
-              transferId: transfer.id,
-              action: 'SETTLEMENT_SUCCESS',
-              detail: `Destination credited on attempt ${attempt}`,
-            }),
-          );
-          await this.transfers.update(transfer.id, { status: 'SETTLED', failureReason: null });
+          // SKIPPED means another worker/run already handled it.
+        } catch (error) {
+          // Unique attempt constraint / concurrent claim => treat as already handled.
+          if (this.isDuplicateAttemptError(error)) {
+            this.logger.warn(`Settlement attempt already claimed for transfer ${transfer.id}; skipping`);
+            continue;
+          }
+          failed++;
+          const message = error instanceof Error ? error.message : String(error);
+          this.logger.error(`Settlement failed for transfer ${transfer.id}: ${message}`);
+          failures.push(`${transfer.id},${transfer.idempotencyKey},ERROR,${this.csv(message)}`);
         }
       }
 
-      total += batch.length;
       if (batch.length < batchSize) break;
     }
 
@@ -114,36 +106,127 @@ export class SettlementService {
       .getMany();
   }
 
-  private async creditDestination(transfer: Transfer, attempt: number): Promise<string | null> {
-    if ((transfer.remarks || '').toUpperCase().includes('FAIL')) {
-      return `Simulated settlement failure (attempt ${attempt}/${SettlementService.MAX_ATTEMPTS})`;
-    }
-    try {
-      await this.dataSource.transaction(async (manager) => {
-        const destination = await manager.findOne(Account, {
-          where: { id: transfer.toAccountId },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!destination) throw new Error('Destination account not found');
-        destination.balance = Number(destination.balance) + Number(transfer.amount);
-        await manager.save(destination);
+  /**
+   * Atomically settles a single transfer.
+   *
+   * The transfer row is locked for update so concurrent workers cannot credit the
+   * same transfer twice. Destination credit, settlement record, audit row, and
+   * transfer status update all commit in one DB transaction.
+   */
+  private async settleOne(jobId: number, transferId: number): Promise<SettlementOutcome> {
+    return this.dataSource.transaction(async (manager) => {
+      const transfer = await manager.findOne(Transfer, {
+        where: { id: transferId },
+        lock: { mode: 'pessimistic_write' },
       });
-      return null;
-    } catch (error: any) {
-      return error?.message || 'Settlement failed';
-    }
+      if (!transfer) return { status: 'SKIPPED' };
+      if (!['PENDING', 'FAILED'].includes(transfer.status)) {
+        return { status: 'SKIPPED' };
+      }
+
+      const attempt = (await manager.count(SettlementTransaction, { where: { transferId: transfer.id } })) + 1;
+      if (attempt > SettlementService.MAX_ATTEMPTS) {
+        return { status: 'SKIPPED' };
+      }
+
+      const simulatedFailure =
+        (transfer.remarks || '').toUpperCase().includes('FAIL')
+          ? `Simulated settlement failure (attempt ${attempt}/${SettlementService.MAX_ATTEMPTS})`
+          : null;
+
+      if (simulatedFailure) {
+        return this.recordFailure(manager, jobId, transfer, attempt, simulatedFailure);
+      }
+
+      const destination = await manager.findOne(Account, {
+        where: { id: transfer.toAccountId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!destination) {
+        return this.recordFailure(manager, jobId, transfer, attempt, 'Destination account not found');
+      }
+
+      destination.balance = Number(destination.balance) + Number(transfer.amount);
+      await manager.save(destination);
+
+      await manager.save(
+        manager.create(SettlementTransaction, {
+          jobId,
+          transferId: transfer.id,
+          attempt,
+          status: 'SUCCESS',
+          error: null,
+        }),
+      );
+      await manager.save(
+        manager.create(TransferAudit, {
+          transferId: transfer.id,
+          action: 'SETTLEMENT_SUCCESS',
+          detail: `Destination credited on attempt ${attempt}`,
+        }),
+      );
+
+      transfer.status = 'SETTLED';
+      transfer.failureReason = null;
+      await manager.save(transfer);
+
+      return { status: 'SETTLED' };
+    });
   }
 
-  private async refundSource(transfer: Transfer): Promise<void> {
-    await this.dataSource.transaction(async (manager) => {
+  private async recordFailure(
+    manager: EntityManager,
+    jobId: number,
+    transfer: Transfer,
+    attempt: number,
+    error: string,
+  ): Promise<SettlementOutcome> {
+    const permanent = attempt >= SettlementService.MAX_ATTEMPTS;
+
+    await manager.save(
+      manager.create(SettlementTransaction, {
+        jobId,
+        transferId: transfer.id,
+        attempt,
+        status: 'FAILED',
+        error,
+      }),
+    );
+    await manager.save(
+      manager.create(TransferAudit, {
+        transferId: transfer.id,
+        action: 'SETTLEMENT_FAILED',
+        detail: error,
+      }),
+    );
+
+    if (permanent) {
       const source = await manager.findOne(Account, {
         where: { id: transfer.fromAccountId },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!source) throw new Error('Source account not found');
+      if (!source) {
+        throw new Error(`Source account ${transfer.fromAccountId} not found for refund`);
+      }
       source.balance = Number(source.balance) + Number(transfer.amount);
       await manager.save(source);
-    });
+      await manager.save(
+        manager.create(TransferAudit, {
+          transferId: transfer.id,
+          action: 'TRANSFER_REVERSED',
+          detail: `Reserved amount refunded after ${attempt} failed attempts`,
+        }),
+      );
+      transfer.status = 'FAILED_PERMANENT';
+      transfer.failureReason = error;
+      await manager.save(transfer);
+      return { status: 'FAILED_PERMANENT', error };
+    }
+
+    transfer.status = 'FAILED';
+    transfer.failureReason = error;
+    await manager.save(transfer);
+    return { status: 'FAILED', error };
   }
 
   private writeFailureReport(jobKey: string, failures: string[]): void {
@@ -151,5 +234,16 @@ export class SettlementService {
     mkdirSync(dir, { recursive: true });
     const lines = ['TransferId,IdempotencyKey,Attempt,Reason', ...failures];
     writeFileSync(join(dir, `${jobKey}-failures.csv`), lines.join('\n'), 'utf8');
+  }
+
+  private csv(value: string): string {
+    return `"${String(value).replace(/"/g, '""')}"`;
+  }
+
+  private isDuplicateAttemptError(error: unknown): boolean {
+    const anyErr = error as any;
+    const code = anyErr?.code ?? anyErr?.driverError?.code;
+    const message = String(anyErr?.message ?? anyErr?.driverError?.message ?? '');
+    return code === 'ER_DUP_ENTRY' || message.includes('uq_settlement_tx_transfer_attempt');
   }
 }

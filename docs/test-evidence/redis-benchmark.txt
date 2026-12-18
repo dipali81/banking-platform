@@ -3,5 +3,5 @@
 > ts-node -r tsconfig-paths/register src/search/benchmark.ts
 
 Real Redis benchmark: 100 searches over 12500 indexed city entries
-average=17.47ms  p95=29ms  max=49ms  target=100ms
+average=20.09ms  p95=40ms  max=60ms  target=100ms
 PASS: target met

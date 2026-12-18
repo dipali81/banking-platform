@@ -1,12 +1,12 @@
-import { Controller, Get, Inject, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Inject, OnModuleInit, Query, Res, UseGuards } from '@nestjs/common';
 import { ClientGrpc } from '@nestjs/microservices';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { lastValueFrom } from 'rxjs';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { StatementGrpcService } from '../grpc/grpc.interfaces';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { Response } from 'express';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { GrpcClientService } from '../common/grpc-client.service';
+import { StatementGrpcService } from '../grpc/grpc.interfaces';
 
 export class GetStatementDto {
   @Type(() => Number) @IsInt() @IsNotEmpty() accountId!: number;
@@ -22,16 +22,24 @@ export class GetStatementDto {
 @ApiBearerAuth('JWT')
 @Controller('statement')
 @UseGuards(JwtAuthGuard)
-export class StatementsController {
-  private readonly statements: StatementGrpcService;
+export class StatementsController implements OnModuleInit {
+  private statements!: StatementGrpcService;
 
-  constructor(@Inject('BANKING_PACKAGE') client: ClientGrpc) {
-    this.statements = client.getService<StatementGrpcService>('StatementService');
+  constructor(
+    @Inject('BANKING_PACKAGE') private readonly client: ClientGrpc,
+    private readonly grpc: GrpcClientService,
+  ) {}
+
+  onModuleInit() {
+    this.statements = this.client.getService<StatementGrpcService>('StatementService');
   }
 
   @Get()
   async get(@Query() dto: GetStatementDto, @Res() res: Response) {
-    const result = await lastValueFrom(this.statements.getStatement(dto));
+    const result = await this.grpc.call(
+      this.statements.getStatement(dto, this.grpc.metadata(), this.grpc.callOptions()),
+      'StatementService.GetStatement',
+    );
     if (dto.format === 'CSV' || dto.format === 'PDF') {
       res.setHeader('Content-Type', result.contentType);
       res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);

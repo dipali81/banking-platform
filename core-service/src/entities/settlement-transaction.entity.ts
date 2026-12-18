@@ -1,10 +1,11 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique } from 'typeorm';
 import { Transfer } from './transfer.entity';
 import { SettlementJob } from './settlement-job.entity';
 
 @Entity('settlement_transactions')
 @Index('idx_settlement_tx_job', ['jobId'])
 @Index('idx_settlement_tx_transfer', ['transferId'])
+@Unique('uq_settlement_tx_transfer_attempt', ['transferId', 'attempt'])
 export class SettlementTransaction {
   @PrimaryGeneratedColumn()
   id: number;
